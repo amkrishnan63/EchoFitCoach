@@ -1,13 +1,5 @@
+import speech_recognition as sr
 import time
-import numpy as np
-import sounddevice as sd
-from scipy.io.wavfile import write as wav_write
-from faster_whisper import WhisperModel
-
-# ----------------------
-# Load Whisper model
-# ----------------------
-model = WhisperModel("base", device="cpu")
 
 # ----------------------
 # System State
@@ -37,9 +29,8 @@ def stop_workout():
     global current_mode
     current_mode = MODE_NO_WORKOUT
     print("[SYSTEM] Workout stopped.")
-    print("[SYSTEM] System shutting down...")   # (optional)
-    raise SystemExit                          # <<< EXIT PROGRAM
-
+    print("[SYSTEM] System shutting down...")
+    raise SystemExit
 
 # ----------------------
 # Command Recognition
@@ -67,45 +58,33 @@ def process_transcription(text):
         detected = True
 
     if "stop workout" in text or "workout stopped" in text:
-        stop_workout()     # <<< This will terminate the program
+        stop_workout()
         detected = True
 
     if not detected:
         print("[SYSTEM] No valid command recognized.")
 
-
 # ----------------------
-# Microphone Recording + Whisper
+# Microphone Listening
 # ----------------------
-def listen_and_transcribe(duration=5, sample_rate=16000):
-    print("\n[SYSTEM] Listening...")
+recognizer = sr.Recognizer()
+mic = sr.Microphone()
 
-    audio = sd.rec(int(duration * sample_rate),
-                   samplerate=sample_rate,
-                   channels=1,
-                   dtype="float32")
-    sd.wait()
-
-    audio_int16 = np.int16(audio * 32767)
-    temp_file = "temp_audio.wav"
-    wav_write(temp_file, sample_rate, audio_int16)
-
-    segments, info = model.transcribe(temp_file, language="en")
-    text = " ".join([seg.text for seg in segments]).strip()
-
-    return text
-
-
-# ----------------------
-# Main Loop
-# ----------------------
 print("[SYSTEM] Live voice control active!")
 print("[SYSTEM] Speak any command: start workout, stop workout, switch to squat...\n")
 
 while True:
-    text = listen_and_transcribe()
+    with mic as source:
+        print("[SYSTEM] Listening...")
+        recognizer.adjust_for_ambient_noise(source)
+        audio = recognizer.listen(source, phrase_time_limit=5)
 
-    if text:
+    try:
+        text = recognizer.recognize_google(audio)
         process_transcription(text)
+    except sr.UnknownValueError:
+        print("[SYSTEM] Could not understand audio")
+    except sr.RequestError as e:
+        print(f"[SYSTEM] Could not request results; {e}")
 
     time.sleep(0.2)
