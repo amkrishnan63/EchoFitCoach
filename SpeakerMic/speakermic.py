@@ -1,4 +1,8 @@
+
+import os
+os.environ['ALSA_LOG_LEVEL'] = '0'
 import speech_recognition as sr
+
 import time
 
 # ----------------------
