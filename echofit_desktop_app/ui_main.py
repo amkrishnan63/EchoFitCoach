@@ -137,6 +137,8 @@ class RepEntry:
     exercise: str
     depth_ok: Optional[bool] = None
     lockout_ok: Optional[bool] = None
+    rise_ok: Optional[bool] = None        # situp: "height" reached
+    legs_still: Optional[bool] = None     # situp: legs did not move
     danger_forward: bool = False
     danger_backward: bool = False
     danger_roll_pos: bool = False
@@ -222,6 +224,13 @@ class MainWindow(QMainWindow):
         self.current_set: Optional[SetEntry] = None
         self.selected_set: Optional[SetEntry] = None
 
+        # last-rep metrics for the live metric cards
+        self._last_metric_a: Optional[bool] = None  # Depth (squat) / Lockout (deadlift) / Height (situp)
+        self._last_metric_b: Optional[bool] = None  # Situp only: Legs Still
+        self._last_danger_f: bool = False
+        self._last_danger_b: bool = False
+        self._last_unstable: bool = False
+
         self._build_ui()
         self._apply_style()
         self._render_state()
@@ -290,7 +299,7 @@ class MainWindow(QMainWindow):
 
         self.host_in = QLineEdit()
         self.host_in.setPlaceholderText("Pi host")
-        self.host_in.setText("192.168.1.194")
+        self.host_in.setText("10.42.0.1")
         self.host_in.setMinimumWidth(220)
         top.addWidget(QLabel("Host:"))
         top.addWidget(self.host_in)
@@ -341,6 +350,21 @@ class MainWindow(QMainWindow):
 
         outer.addLayout(cards)
 
+        # Exercise-specific metric cards row (changes by workout)
+        metric_cards = QHBoxLayout()
+        metric_cards.setSpacing(10)
+
+        self.card_metric_a = Card("—", "—")
+        self.card_metric_b = Card("—", "—")
+        self.card_metric_c = Card("—", "—")
+        self.card_metric_d = Card("—", "—")
+
+        for c in [self.card_metric_a, self.card_metric_b, self.card_metric_c, self.card_metric_d]:
+            c.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            metric_cards.addWidget(c)
+
+        outer.addLayout(metric_cards)
+
         # Split main area
         split = QSplitter()
         split.setOrientation(Qt.Horizontal)
@@ -355,8 +379,9 @@ class MainWindow(QMainWindow):
         ltitle.setFont(QFont("", 13, QFont.Bold))
         llay.addWidget(ltitle)
 
-        self.set_table = QTableWidget(0, 7)
-        self.set_table.setHorizontalHeaderLabels(["Set", "Workout", "Start", "End", "Reps", "Correct", "Stability"])
+        self.set_table = QTableWidget(0, 6)
+        self.set_table.setHorizontalHeaderLabels(["Set", "Workout", "Start", "End", "Reps", "Correct"])
+
         self.set_table.horizontalHeader().setStretchLastSection(True)
         self.set_table.setAlternatingRowColors(True)
         self.set_table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -414,6 +439,9 @@ class MainWindow(QMainWindow):
         split.setStretchFactor(1, 5)
         outer.addWidget(split, stretch=1)
 
+        # Initial configuration (no workout selected yet)
+        self._apply_exercise_ui(None)
+
     def _render_state(self) -> None:
         if self.state.connected:
             self.status_dot.setStyleSheet("color: #2ecc71;")
@@ -436,6 +464,110 @@ class MainWindow(QMainWindow):
         self.card_incorrect.set_value(str(incorrect))
 
         self.preview_box.setVisible(self.preview_toggle.isChecked())
+
+        # keep exercise-specific cards in sync
+        self._update_metric_cards()
+
+    def _apply_exercise_ui(self, exercise: Optional[str]) -> None:
+        """Configure which metric cards + rep table columns are visible for a workout."""
+        ex = (exercise or "").lower() or None
+
+        # Default: hide everything until a workout is selected
+        if ex not in ("squat", "deadlift", "situp"):
+            self.card_metric_a.title.setText("—")
+            self.card_metric_b.title.setText("—")
+            self.card_metric_c.title.setText("—")
+            self.card_metric_d.title.setText("—")
+
+            self.card_metric_a.setVisible(False)
+            self.card_metric_b.setVisible(False)
+            self.card_metric_c.setVisible(False)
+            self.card_metric_d.setVisible(False)
+
+            # show all columns by default, then hide exercise-specific ones when chosen
+            for i in range(self.rep_table.columnCount()):
+                self.rep_table.setColumnHidden(i, False)
+            return
+
+        # Metric cards visibility + titles
+        if ex == "squat":
+            self.card_metric_a.title.setText("Depth")
+            self.card_metric_b.title.setText("Forward Lean")
+            self.card_metric_c.title.setText("Backward Lean")
+            self.card_metric_d.title.setText("Stability")
+            self.card_metric_a.setVisible(True)
+            self.card_metric_b.setVisible(True)
+            self.card_metric_c.setVisible(True)
+            self.card_metric_d.setVisible(True)
+
+        elif ex == "deadlift":
+            self.card_metric_a.title.setText("Lockout")
+            self.card_metric_b.title.setText("Forward Lean")
+            self.card_metric_c.title.setText("Backward Lean")
+            self.card_metric_d.title.setText("Stability")
+            self.card_metric_a.setVisible(True)
+            self.card_metric_b.setVisible(True)
+            self.card_metric_c.setVisible(True)
+            self.card_metric_d.setVisible(True)
+
+        elif ex == "situp":
+            self.card_metric_a.title.setText("Height")
+            self.card_metric_b.title.setText("Legs Still")
+            self.card_metric_c.title.setText("—")
+            self.card_metric_d.title.setText("—")
+            self.card_metric_a.setVisible(True)
+            self.card_metric_b.setVisible(True)
+            self.card_metric_c.setVisible(False)
+            self.card_metric_d.setVisible(False)
+
+        # Rep table: switch headers + hide irrelevant columns
+        # Columns: 0 Time, 1 Rep#, 2 Correct, 3 Depth/Height, 4 Lockout/Legs, 5 FLean, 6 BLean, 7 Stability, 8 Reasons
+        if ex == "squat":
+            self.rep_table.horizontalHeaderItem(3).setText("Depth")
+            self.rep_table.horizontalHeaderItem(4).setText("Lockout")
+            self.rep_table.setColumnHidden(3, False)
+            self.rep_table.setColumnHidden(4, True)
+            self.rep_table.setColumnHidden(5, False)
+            self.rep_table.setColumnHidden(6, False)
+            self.rep_table.setColumnHidden(7, False)
+
+        elif ex == "deadlift":
+            self.rep_table.horizontalHeaderItem(3).setText("Depth")
+            self.rep_table.horizontalHeaderItem(4).setText("Lockout")
+            self.rep_table.setColumnHidden(3, True)
+            self.rep_table.setColumnHidden(4, False)
+            self.rep_table.setColumnHidden(5, False)
+            self.rep_table.setColumnHidden(6, False)
+            self.rep_table.setColumnHidden(7, False)
+
+        elif ex == "situp":
+            self.rep_table.horizontalHeaderItem(3).setText("Height")
+            self.rep_table.horizontalHeaderItem(4).setText("Legs Still")
+            self.rep_table.setColumnHidden(3, False)
+            self.rep_table.setColumnHidden(4, False)
+            self.rep_table.setColumnHidden(5, True)
+            self.rep_table.setColumnHidden(6, True)
+            self.rep_table.setColumnHidden(7, True)
+
+        # Always keep these visible
+        self.rep_table.setColumnHidden(0, False)
+        self.rep_table.setColumnHidden(1, False)
+        self.rep_table.setColumnHidden(2, False)
+        self.rep_table.setColumnHidden(8, False)
+
+    def _update_metric_cards(self) -> None:
+        ex = (self.state.exercise or "").lower() or None
+        if ex not in ("squat", "deadlift", "situp"):
+            return
+
+        if ex in ("squat", "deadlift"):
+            self.card_metric_a.set_value(_bool_to_mark(self._last_metric_a))
+            self.card_metric_b.set_value(_lean_mark(self._last_danger_f))
+            self.card_metric_c.set_value(_lean_mark(self._last_danger_b))
+            self.card_metric_d.set_value(_stability_mark(self._last_unstable))
+        else:  # situp
+            self.card_metric_a.set_value(_bool_to_mark(self._last_metric_a))
+            self.card_metric_b.set_value(_bool_to_mark(self._last_metric_b))
 
     # ---------- CV ----------
     def _start_cv(self) -> None:
@@ -560,11 +692,11 @@ class MainWindow(QMainWindow):
                 _fmt_dt(s.end_ts) if s.end_ts else "—",
                 str(s.total_reps),
                 str(s.correct_reps),
-                "✓" if s.stable_roll else "✗",
             ]
+
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
-                if c in (0, 4, 5, 6):
+                if c in (0, 4, 5):
                     it.setTextAlignment(Qt.AlignCenter)
                 self.set_table.setItem(row, c, it)
 
@@ -585,19 +717,42 @@ class MainWindow(QMainWindow):
         if s is None:
             return
 
+        # Ensure the table columns match the selected set workout
+        self._apply_exercise_ui(s.exercise)
+
         for r in s.reps:
             row = self.rep_table.rowCount()
             self.rep_table.insertRow(row)
+
+            ex = (r.exercise or "").lower()
+            if ex == "situp":
+                col3 = _bool_to_mark(r.rise_ok)
+                col4 = _bool_to_mark(r.legs_still)
+                col5 = "—"
+                col6 = "—"
+                col7 = "—"
+            elif ex == "deadlift":
+                col3 = "—"
+                col4 = _bool_to_mark(r.lockout_ok)
+                col5 = _lean_mark(r.danger_forward)
+                col6 = _lean_mark(r.danger_backward)
+                col7 = _stability_mark(r.danger_roll_pos or r.danger_roll_neg)
+            else:  # squat
+                col3 = _bool_to_mark(r.depth_ok)
+                col4 = "—"
+                col5 = _lean_mark(r.danger_forward)
+                col6 = _lean_mark(r.danger_backward)
+                col7 = _stability_mark(r.danger_roll_pos or r.danger_roll_neg)
 
             vals = [
                 _fmt_ts(r.ts),
                 str(r.rep_num),
                 "✓" if r.rep_correct else "✗",
-                _bool_to_mark(r.depth_ok),
-                _bool_to_mark(r.lockout_ok),
-                _lean_mark(r.danger_forward),
-                _lean_mark(r.danger_backward),
-                _stability_mark(r.danger_roll_pos or r.danger_roll_neg),
+                col3,
+                col4,
+                col5,
+                col6,
+                col7,
                 r.reasons,
             ]
             for c, v in enumerate(vals):
@@ -617,6 +772,7 @@ class MainWindow(QMainWindow):
         if mtype == "EXERCISE_SELECTED":
             self.state.exercise = (p.get("exercise") or "").lower() or None
             self.state.phase = None
+            self._apply_exercise_ui(self.state.exercise)
             self._render_state()
 
         elif mtype == "SET_STARTED":
@@ -626,6 +782,15 @@ class MainWindow(QMainWindow):
             self.state.phase = None
             self.state.rep_count = 0
             self.state.correct_count = 0
+
+            # reset last-metric cards for the new set
+            self._last_metric_a = None
+            self._last_metric_b = None
+            self._last_danger_f = False
+            self._last_danger_b = False
+            self._last_unstable = False
+
+            self._apply_exercise_ui(self.state.exercise)
             self._render_state()
 
             # start new set entry
@@ -673,6 +838,7 @@ class MainWindow(QMainWindow):
             self.state.phase = p.get("phase")
             if p.get("exercise"):
                 self.state.exercise = (p.get("exercise") or "").lower() or None
+            self._apply_exercise_ui(self.state.exercise)
             self._render_state()
 
         elif mtype == "REP_RESULT":
@@ -704,27 +870,43 @@ class MainWindow(QMainWindow):
         depth_ok = p.get("depth_ok", None)
         lockout_ok = p.get("lockout_ok", None)
 
+        # Situp flags
+        rise_ok = p.get("rise_ok", None)
+        legs_still = p.get("legs_still", None)
+
         # IMU flags (THIS was the issue)
         danger_forward = bool(p.get("danger_forward", False))
         danger_backward = bool(p.get("danger_backward", False))
         danger_roll_pos = bool(p.get("danger_roll_pos", False))
         danger_roll_neg = bool(p.get("danger_roll_neg", False))
 
-        # Reasons (unchanged logic)
-        reasons = []
+        # Reasons (exercise-specific; keep it simple and relevant)
+        reasons: List[str] = []
         if exercise == "squat":
             if depth_ok is False:
-                reasons.append("Shallow")
+                reasons.append("Depth")
+            if danger_forward:
+                reasons.append("Dangerous forward lean")
+            if danger_backward:
+                reasons.append("Dangerous backward lean")
+            if danger_roll_pos or danger_roll_neg:
+                reasons.append("Unstable")
+
         elif exercise == "deadlift":
             if lockout_ok is False:
-                reasons.append("Shallow")
+                reasons.append("Lockout")
+            if danger_forward:
+                reasons.append("Dangerous forward lean")
+            if danger_backward:
+                reasons.append("Dangerous backward lean")
+            if danger_roll_pos or danger_roll_neg:
+                reasons.append("Unstable")
 
-        if danger_forward:
-            reasons.append("Dangerous forward lean")
-        if danger_backward:
-            reasons.append("Dangerous backward lean")
-        if danger_roll_pos or danger_roll_neg:
-            reasons.append("Unstable")
+        elif exercise == "situp":
+            if rise_ok is False:
+                reasons.append("Height")
+            if legs_still is False:
+                reasons.append("Legs moving")
 
         reason_str = ", ".join(reasons) if reasons else "—"
 
@@ -735,12 +917,34 @@ class MainWindow(QMainWindow):
             exercise=exercise,
             depth_ok=depth_ok if exercise == "squat" else None,
             lockout_ok=lockout_ok if exercise == "deadlift" else None,
+            rise_ok=_to_bool_strict(rise_ok) if exercise == "situp" else None,
+            legs_still=_to_bool_strict(legs_still) if exercise == "situp" else None,
             danger_forward=danger_forward,
             danger_backward=danger_backward,
             danger_roll_pos=danger_roll_pos,
             danger_roll_neg=danger_roll_neg,
             reasons=reason_str,
         )
+
+        # Update live metric cards based on this rep (exercise-specific)
+        if exercise == "squat":
+            self._last_metric_a = _to_bool_strict(depth_ok)
+            self._last_metric_b = None
+            self._last_danger_f = danger_forward
+            self._last_danger_b = danger_backward
+            self._last_unstable = bool(danger_roll_pos or danger_roll_neg)
+        elif exercise == "deadlift":
+            self._last_metric_a = _to_bool_strict(lockout_ok)
+            self._last_metric_b = None
+            self._last_danger_f = danger_forward
+            self._last_danger_b = danger_backward
+            self._last_unstable = bool(danger_roll_pos or danger_roll_neg)
+        elif exercise == "situp":
+            self._last_metric_a = _to_bool_strict(rise_ok)
+            self._last_metric_b = _to_bool_strict(legs_still)
+            self._last_danger_f = False
+            self._last_danger_b = False
+            self._last_unstable = False
 
         if self.current_set is not None:
             self.current_set.reps.append(entry)
