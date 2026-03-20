@@ -37,16 +37,16 @@ class RepFeedback:
 @dataclass
 class DeadliftConfig:
     # Setup detection (bottom)
-    setup_knee_max: float = 90.0      # knee angle <= this => in setup
-    setup_exit_knee: float = 105.0     # must rise above this to leave setup (hysteresis)
+    setup_knee_max: float = 100      # knee angle <= this => in setup
+    setup_exit_knee: float = 115.0     # must rise above this to leave setup (hysteresis)
 
     # Optional extra robustness: require setup for N consecutive frames
-    setup_hold_frames: int = 2      # set to 2–4 if noisy
+    setup_hold_frames: int = 1      # set to 2–4 if noisy
 
     # Lockout detection (top)
-    knee_lockout_min: float = 155.0   # knee angle >= this => lockout-ish
-    hip_lockout_min: float = 150.0    # hip angle >= this => lockout-ish
-    lockout_hold_frames: int = 2      # require lockout for N frames
+    knee_lockout_min: float = 150.0   # knee angle >= this => lockout-ish
+    hip_lockout_min: float = 145.0    # hip angle >= this => lockout-ish
+    lockout_hold_frames: int = 1      # require lockout for N frames
 
     # Smoothing
     smoothing_window: int = 5

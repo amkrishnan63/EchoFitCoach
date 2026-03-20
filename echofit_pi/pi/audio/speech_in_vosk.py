@@ -29,6 +29,9 @@ def _norm(text: str) -> str:
 
     # squat mishear
     t = t.replace("swat", "squat")
+
+    # situp phrase
+    t = t.replace("sit up", "situp")
     return t
 
 
@@ -43,6 +46,9 @@ def parse_intent(text: str):
 
     if "deadlift" in t:
         return ("SWITCH_EXERCISE", "deadlift")
+
+    if "situp" in t:
+        return ("SWITCH_EXERCISE", "situp")
 
     if t in ("start", "start set"):
         return ("START_SET", None)
@@ -134,6 +140,13 @@ class SpeechInVosk:
             "switch to deadlift",
             "switch to dead lift",
             "switch to dead left",
+            
+            "situp",
+            "sit up",
+            "sit-up",
+            "switch to situp",
+            "switch to sit up",
+            "switch to sit-up",
 
             # set control
             "start",

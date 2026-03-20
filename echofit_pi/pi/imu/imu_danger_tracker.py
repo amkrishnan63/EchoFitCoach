@@ -38,9 +38,9 @@ class IMUDangerTracker:
 
     def __init__(
         self,
-        forward_thresh_deg: float = 65.0,
+        forward_thresh_deg: float = 80.0,
         backward_thresh_deg: float = 10.0,
-        roll_thresh_deg: float = 20.0,
+        roll_thresh_deg: float = 15.0,
         baseline_samples: int = 25,
         baseline_sample_delay_s: float = 0.01,
     ):
